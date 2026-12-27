@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskapp-config
+  namespace: taskapp
+  labels:
+    app: taskapp
+data:
+  MYSQL_WRITE_HOST: mysql-0.mysql
+  MYSQL_READ_HOST: mysql-read

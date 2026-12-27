@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task app · replicated MySQL on Kubernetes</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#f5efe8;color:#3a2820;margin:0;padding:40px 16px}
+  main{max-width:560px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 6px}
+  p.sub{margin:0 0 24px;color:#7a6253}
+  form{display:flex;gap:8px;margin-bottom:20px}
+  input{flex:1;font:inherit;padding:10px 12px;border:1px solid #d8c7b8;border-radius:8px;background:#fff}
+  button{font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#8a5a42;color:#fff;cursor:pointer}
+  ul{list-style:none;padding:0;margin:0}
+  li{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #e3d5c8;border-radius:8px;padding:10px 12px;margin-bottom:8px}
+  li span{flex:1}
+  li.done span{text-decoration:line-through;color:#9c8577}
+  li button{background:none;color:#a0522d;padding:4px 8px}
+  .info{margin-top:20px;font-size:14px;color:#7a6253;background:#e9ddd2;border-radius:8px;padding:10px 12px}
+  .err{color:#b3261e;min-height:1.2em;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <h1>My tasks</h1>
+  <p class="sub">Writes go to the MySQL primary, reads come from the replicas.</p>
+  <form id="f">
+    <input id="title" maxlength="200" placeholder="New task, e.g. Update my CV" aria-label="New task" aria-describedby="err">
+    <button>Add</button>
+  </form>
+  <p class="err" id="err" aria-live="polite"></p>
+  <ul id="list"></ul>
+  <p class="info" id="info">Loading…</p>
+</main>
+<script>
+const list = document.getElementById("list"), info = document.getElementById("info"), err = document.getElementById("err");
+
+async function load() {
+  try {
+    const r = await fetch("/api/tasks");
+    const d = await r.json();
+    list.innerHTML = "";
+    d.tasks.forEach(t => {
+      const li = document.createElement("li");
+      if (t.done) li.className = "done";
+      const box = document.createElement("input");
+      box.type = "checkbox"; box.checked = t.done; box.style.flex = "none";
+      box.setAttribute("aria-label", "Mark done: " + t.title);
+      box.onchange = async () => { await fetch("/api/tasks/" + t.id, {method: "PATCH"}); load(); };
+      const span = document.createElement("span");
+      span.textContent = t.title;
+      const del = document.createElement("button");
+      del.textContent = "Delete"; del.setAttribute("aria-label", "Delete " + t.title);
+      del.onclick = async () => { await fetch("/api/tasks/" + t.id, {method: "DELETE"}); load(); };
+      li.append(box, span, del);
+      list.append(li);
+    });
+    if (!d.tasks.length) list.innerHTML = "<li><span>No tasks yet. Add one above.</span></li>";
+    info.textContent = "Served by app pod " + d.served_by + " · read from MySQL pod " + d.read_from;
+  } catch (e) {
+    info.textContent = "Could not load tasks: " + e;
+  }
+}
+
+document.getElementById("f").onsubmit = async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("title");
+  const title = input.value.trim();
+  if (!title) { err.textContent = "Write a task first."; return; }
+  err.textContent = "";
+  await fetch("/api/tasks", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({title})});
+  input.value = "";
+  setTimeout(load, 200);
+};
+document.getElementById("title").oninput = () => { err.textContent = ""; };
+load();
+</script>
+</body>
+</html>
