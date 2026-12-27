@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: taskapp
-          image: taskapp:0.1
+          image: taskapp:0.2
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

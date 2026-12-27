@@ -69,7 +69,12 @@ document.getElementById("f").onsubmit = async (e) => {
   const title = input.value.trim();
   if (!title) { err.textContent = "Write a task first."; return; }
   err.textContent = "";
-  await fetch("/api/tasks", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({title})});
+  const r = await fetch("/api/tasks", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({title})});
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    err.textContent = d.detail || "Could not save the task, try again.";
+    return;
+  }
   input.value = "";
   setTimeout(load, 200);
 };

@@ -25,6 +25,11 @@ def connect(host):
     return pymysql.connect(host=host, **DB)
 
 
+def primary_down(err):
+    print(f"Primary not reachable: {err}", flush=True)
+    return HTTPException(status_code=503, detail="The primary database is restarting. Writes are paused, try again in a moment.")
+
+
 def init_db():
     """Create the table on the primary. Retry while MySQL is still starting."""
     for _ in range(30):
@@ -70,9 +75,13 @@ def healthz():
 
 @app.get("/readyz")
 def readyz():
-    """Readiness: the app can reach the primary database."""
+    """Readiness: the app can reach a database it can read from.
+
+    Checks the read replicas, not the primary, so the app stays in the
+    Service (and keeps serving reads) while the primary restarts.
+    """
     try:
-        conn = connect(WRITE_HOST)
+        conn = connect(READ_HOST)
         with conn, conn.cursor() as cur:
             cur.execute("SELECT 1")
         return {"status": "ready"}
@@ -83,12 +92,15 @@ def readyz():
 @app.get("/api/tasks")
 def list_tasks():
     """Reads go to the replicas through the mysql-read Service."""
-    conn = connect(READ_HOST)
-    with conn, conn.cursor() as cur:
-        cur.execute("SELECT @@hostname AS host")
-        read_from = cur.fetchone()["host"]
-        cur.execute("SELECT id, title, done, created_at FROM tasks ORDER BY id DESC")
-        tasks = cur.fetchall()
+    try:
+        conn = connect(READ_HOST)
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT @@hostname AS host")
+            read_from = cur.fetchone()["host"]
+            cur.execute("SELECT id, title, done, created_at FROM tasks ORDER BY id DESC")
+            tasks = cur.fetchall()
+    except pymysql.MySQLError:
+        raise HTTPException(status_code=503, detail="No database available for reads")
     for task in tasks:
         task["done"] = bool(task["done"])
         task["created_at"] = str(task["created_at"])
@@ -98,29 +110,40 @@ def list_tasks():
 @app.post("/api/tasks", status_code=201)
 def add_task(task: TaskIn):
     """Writes always go to the primary, mysql-0."""
-    conn = connect(WRITE_HOST)
-    with conn, conn.cursor() as cur:
-        cur.execute("INSERT INTO tasks (title) VALUES (%s)", (task.title.strip(),))
-        return {"id": cur.lastrowid, "written_to": WRITE_HOST}
+    try:
+        conn = connect(WRITE_HOST)
+        with conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO tasks (title) VALUES (%s)", (task.title.strip(),))
+            return {"id": cur.lastrowid, "written_to": WRITE_HOST}
+    except pymysql.MySQLError as err:
+        raise primary_down(err)
 
 
 @app.patch("/api/tasks/{task_id}")
 def toggle_task(task_id: int):
-    conn = connect(WRITE_HOST)
-    with conn, conn.cursor() as cur:
-        cur.execute("UPDATE tasks SET done = NOT done WHERE id = %s", (task_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="task not found")
+    try:
+        conn = connect(WRITE_HOST)
+        with conn, conn.cursor() as cur:
+            cur.execute("UPDATE tasks SET done = NOT done WHERE id = %s", (task_id,))
+            changed = cur.rowcount
+    except pymysql.MySQLError as err:
+        raise primary_down(err)
+    if changed == 0:
+        raise HTTPException(status_code=404, detail="task not found")
     return {"id": task_id, "toggled": True}
 
 
 @app.delete("/api/tasks/{task_id}")
 def delete_task(task_id: int):
-    conn = connect(WRITE_HOST)
-    with conn, conn.cursor() as cur:
-        cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="task not found")
+    try:
+        conn = connect(WRITE_HOST)
+        with conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+            changed = cur.rowcount
+    except pymysql.MySQLError as err:
+        raise primary_down(err)
+    if changed == 0:
+        raise HTTPException(status_code=404, detail="task not found")
     return {"id": task_id, "deleted": True}
 
 
