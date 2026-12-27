@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: taskapp
+spec:
+  serviceName: mysql
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: mysql
+                topologyKey: kubernetes.io/hostname
+      initContainers:
+        - name: init-mysql
+          image: mysql:8.4
+          command:
+            - bash
+            - "-c"
+            - |
+              set -ex
+              [[ $HOSTNAME =~ -([0-9]+)$ ]] || exit 1
+              ordinal=${BASH_REMATCH[1]}
+              echo "[mysqld]" > /mnt/conf.d/server-id.cnf
+              echo "server-id=$((100 + ordinal))" >> /mnt/conf.d/server-id.cnf
+              if [[ $ordinal -eq 0 ]]; then
+                cp /mnt/config-map/primary.cnf /mnt/conf.d/
+              else
+                cp /mnt/config-map/replica.cnf /mnt/conf.d/
+              fi
+          volumeMounts:
+            - name: conf
+              mountPath: /mnt/conf.d
+            - name: config-map
+              mountPath: /mnt/config-map
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_ROOT_PASSWORD}
+          ports:
+            - name: mysql
+              containerPort: 3306
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+              subPath: mysql
+            - name: conf
+              mountPath: /etc/mysql/conf.d
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", "mysqladmin ping -uroot -p\"$MYSQL_ROOT_PASSWORD\""]
+            initialDelaySeconds: 60
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["bash", "-c", "mysql -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" -e 'SELECT 1'"]
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+        - name: replication
+          image: mysql:8.4
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_ROOT_PASSWORD}
+            - name: MYSQL_REPL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_REPL_PASSWORD}
+            - name: MYSQL_DATABASE
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_DATABASE}
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_USER}
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_PASSWORD}
+          command:
+            - bash
+            - "-c"
+            - |
+              set -e
+              [[ $HOSTNAME =~ -([0-9]+)$ ]] || exit 1
+              ordinal=${BASH_REMATCH[1]}
+              run_local() { mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" "$@"; }
+              echo "Waiting for local MySQL..."
+              until run_local -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done
+              if [[ $ordinal -eq 0 ]]; then
+                run_local -e "CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED BY '$MYSQL_REPL_PASSWORD'; GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';"
+                run_local -e "CREATE DATABASE IF NOT EXISTS \`$MYSQL_DATABASE\`; CREATE USER IF NOT EXISTS '$MYSQL_USER'@'%' IDENTIFIED BY '$MYSQL_PASSWORD'; GRANT ALL PRIVILEGES ON \`$MYSQL_DATABASE\`.* TO '$MYSQL_USER'@'%';"
+                echo "Primary ready: replication user, app database and app user exist"
+              else
+                echo "Waiting for primary mysql-0..."
+                until mysql -h mysql-0.mysql -urepl -p"$MYSQL_REPL_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done
+                if [[ -z "$(run_local -N -e 'SHOW REPLICA STATUS')" ]]; then
+                  run_local -e "CHANGE REPLICATION SOURCE TO SOURCE_HOST='mysql-0.mysql', SOURCE_USER='repl', SOURCE_PASSWORD='$MYSQL_REPL_PASSWORD', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1;"
+                fi
+                run_local -e "START REPLICA;"
+                echo "Replica started, copying from mysql-0"
+              fi
+              exec sleep infinity
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: conf
+          emptyDir: {}
+        - name: config-map
+          configMap:
+            name: mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
