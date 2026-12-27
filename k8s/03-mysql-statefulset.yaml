@@ -102,6 +102,9 @@ spec:
             - "-c"
             - |
               set -e
+              # Exit at once when Kubernetes sends SIGTERM, so the pod does not
+              # wait the full 30 s grace period on shutdown.
+              trap 'echo "SIGTERM received, exiting"; exit 0' TERM
               [[ $HOSTNAME =~ -([0-9]+)$ ]] || exit 1
               ordinal=${BASH_REMATCH[1]}
               run_local() { mysql -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" "$@"; }
@@ -120,7 +123,8 @@ spec:
                 run_local -e "START REPLICA;"
                 echo "Replica started, copying from mysql-0"
               fi
-              exec sleep infinity
+              # Sleep in short steps so the TERM trap can run right away
+              while true; do sleep 1 & wait $!; done
           resources:
             requests:
               cpu: 10m

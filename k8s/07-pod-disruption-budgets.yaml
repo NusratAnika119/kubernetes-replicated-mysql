@@ -1,0 +1,22 @@
+# Limits how many pods voluntary actions (like kubectl drain) may take down at once
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: mysql
+  namespace: taskapp
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: mysql
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: taskapp
+  namespace: taskapp
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: taskapp
