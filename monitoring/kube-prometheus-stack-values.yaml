@@ -17,6 +17,13 @@ prometheus:
 grafana:
   # adminPassword is passed with --set from .env, so it is not in Git
   defaultDashboardsTimezone: browser
+  # Loki as a second data source, next to Prometheus
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.logging.svc:3100
+      access: proxy
 
 # kind runs these control-plane parts on 127.0.0.1 only, so Prometheus cannot
 # reach them. Turn their scraping off to avoid targets that are always down.

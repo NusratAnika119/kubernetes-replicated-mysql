@@ -12,7 +12,7 @@ data:
       "title": "Task app \u00b7 replicated MySQL",
       "uid": "taskapp-mysql",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "refresh": "10s",
       "time": {
         "from": "now-1h",
@@ -457,6 +457,38 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               }
+            }
+          ]
+        },
+        {
+          "id": 10,
+          "type": "logs",
+          "title": "Errors and warnings in taskapp (Loki)",
+          "description": "Log lines from every taskapp pod that mention an error, a warning or an unreachable primary",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 24,
+            "h": 10
+          },
+          "options": {
+            "showTime": true,
+            "wrapLogMessage": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "loki",
+                "uid": "loki"
+              },
+              "expr": "{namespace=\"taskapp\"} |~ \"(?i)(error|warn|not reachable|SIGTERM)\""
             }
           ]
         }

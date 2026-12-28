@@ -121,10 +121,9 @@ spec:
               else
                 echo "Waiting for primary mysql-0..."
                 until mysql -h mysql-0.mysql -urepl -p"$MYSQL_REPL_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done
-                if [[ -z "$(run_local -N -e 'SHOW REPLICA STATUS')" ]]; then
-                  run_local -e "CHANGE REPLICATION SOURCE TO SOURCE_HOST='mysql-0.mysql', SOURCE_USER='repl', SOURCE_PASSWORD='$MYSQL_REPL_PASSWORD', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1;"
-                fi
-                run_local -e "START REPLICA;"
+                # Re-apply the settings on every start. Safe with GTID auto-position.
+                # Retry every 5 s (default 60 s) and keep trying for days (default 10 tries).
+                run_local -e "STOP REPLICA; CHANGE REPLICATION SOURCE TO SOURCE_HOST='mysql-0.mysql', SOURCE_USER='repl', SOURCE_PASSWORD='$MYSQL_REPL_PASSWORD', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1, SOURCE_CONNECT_RETRY=5, SOURCE_RETRY_COUNT=86400; START REPLICA;"
                 echo "Replica started, copying from mysql-0"
               fi
               # Sleep in short steps so the TERM trap can run right away
