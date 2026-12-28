@@ -35,39 +35,31 @@ make up      # about 7.5 minutes from nothing to a fully working, tested stack
 ## Architecture
 
 ```mermaid
-flowchart LR
-    user([Browser]) -->|port-forward :8080| svc[Service taskapp]
+flowchart TB
+    user([Browser]) --> app
 
-    subgraph ns_app[namespace: taskapp]
-        svc --> app1[taskapp pod 1]
-        svc --> app2[taskapp pod 2]
-        app1 & app2 -->|writes| m0[(mysql-0<br/>primary)]
-        app1 & app2 -->|reads| read[Service mysql-read]
-        read --> m1[(mysql-1<br/>replica)]
-        read --> m2[(mysql-2<br/>replica)]
-        m0 -. GTID replication .-> m1
-        m0 -. GTID replication .-> m2
-        cron[CronJob mysql-backup<br/>02:00 nightly] -->|mysqldump| read
+    subgraph ns_app["namespace: taskapp"]
+        app["taskapp<br/>2 pods (FastAPI)"]
+        m0[("mysql-0<br/>primary")]
+        reps[("mysql-1 + mysql-2<br/>read-only replicas")]
+        cron["CronJob<br/>nightly mysqldump"]
+        app -- writes --> m0
+        app -- "reads (Service mysql-read)" --> reps
+        m0 -. GTID replication .-> reps
+        cron -- dump from a replica --> reps
     end
 
-    subgraph ns_mon[namespace: monitoring]
-        prom[Prometheus] --> graf[Grafana]
+    subgraph ops["platform namespaces"]
+        direction LR
+        mon["monitoring<br/>Prometheus + Grafana"]
+        log["logging<br/>Loki + Alloy"]
+        bak[("backup<br/>SeaweedFS S3 + Velero")]
     end
 
-    subgraph ns_log[namespace: logging]
-        alloy[Grafana Alloy] --> loki[Loki]
-    end
-
-    subgraph ns_bak[namespace: backup / velero]
-        s3[(SeaweedFS S3<br/>buckets: velero, mysql-backups)]
-        velero[Velero<br/>daily 02:30]
-    end
-
-    prom -->|scrapes mysqld-exporter sidecars| m0 & m1 & m2
-    alloy -->|reads pod logs| ns_app
-    loki --> graf
-    cron -->|upload .sql.gz| s3
-    velero -->|namespace objects| s3
+    ns_app -- metrics from exporter sidecars --> mon
+    ns_app -- pod logs --> log
+    cron -- .sql.gz --> bak
+    ns_app -- "Velero: namespace objects" --> bak
 ```
 
 **Cluster:** [kind](https://kind.sigs.k8s.io/) with 1 control plane and 3 workers (Kubernetes v1.37). Each MySQL pod runs on its own worker because of `podAntiAffinity`.
@@ -106,9 +98,16 @@ On the first run, `make up` creates a `.env` file with new random passwords. `.e
 
 ### Open it
 
+The app, at http://localhost:8080:
+
 ```bash
-kubectl port-forward -n taskapp svc/taskapp 8080:80                       # http://localhost:8080
-kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80        # http://localhost:3000  (admin / GRAFANA_ADMIN_PASSWORD in .env)
+kubectl port-forward -n taskapp svc/taskapp 8080:80
+```
+
+Grafana, at http://localhost:3000 (user `admin`, password `GRAFANA_ADMIN_PASSWORD` in `.env`):
+
+```bash
+kubectl port-forward -n monitoring svc/monitoring-grafana 3000:80
 ```
 
 ### Other commands
