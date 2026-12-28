@@ -1,0 +1,66 @@
+# Restores the newest dump from the mysql-backups bucket into the primary (mysql-0).
+# Run it by hand after a disaster:  kubectl apply -f backup/restore/mysql-restore-job.yaml
+# The replicas get the restored data through normal replication.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mysql-restore
+  namespace: taskapp
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: OnFailure
+      volumes:
+        - name: dump
+          emptyDir: {}
+      initContainers:
+        # Step 1: download the newest dump
+        - name: download
+          image: amazon/aws-cli:latest
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: mysql-backup-s3, key: AWS_ACCESS_KEY_ID}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: mysql-backup-s3, key: AWS_SECRET_ACCESS_KEY}
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              S3="aws --endpoint-url http://s3.backup.svc:8333 s3"
+              newest=$($S3 ls s3://mysql-backups/ | awk '{print $4}' | sort | tail -n 1)
+              echo "Restoring from: $newest"
+              $S3 cp "s3://mysql-backups/$newest" /dump/restore.sql.gz
+          volumeMounts:
+            - name: dump
+              mountPath: /dump
+      containers:
+        # Step 2: load it into the primary
+        - name: load
+          image: mysql:8.4
+          env:
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_USER}
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_PASSWORD}
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              until mysql -h mysql-0.mysql -u "$MYSQL_USER" -e "SELECT 1" >/dev/null 2>&1; do
+                echo "Waiting for the primary..."; sleep 3
+              done
+              gunzip -c /dump/restore.sql.gz | mysql -h mysql-0.mysql -u "$MYSQL_USER"
+              echo "Restore done. Tasks now:"
+              mysql -h mysql-0.mysql -u "$MYSQL_USER" -e "SELECT COUNT(*) AS tasks FROM taskdb.tasks"
+          volumeMounts:
+            - name: dump
+              mountPath: /dump

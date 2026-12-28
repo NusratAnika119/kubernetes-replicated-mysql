@@ -1,0 +1,76 @@
+# Daily logical backup of the task database with mysqldump.
+# Runs against the read Service (the replicas take most of the load), compresses the
+# dump and uploads it to the mysql-backups bucket. Keeps the 7 newest dumps.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  namespace: taskapp
+spec:
+  schedule: "0 2 * * *"          # every night at 02:00 (UTC)
+  concurrencyPolicy: Forbid      # never run two backups at the same time
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          volumes:
+            - name: dump
+              emptyDir: {}
+          initContainers:
+            # Step 1: make a consistent dump without locking the tables
+            - name: dump
+              image: mysql:8.4
+              env:
+                - name: MYSQL_USER
+                  valueFrom:
+                    secretKeyRef: {name: mysql-secret, key: MYSQL_USER}
+                - name: MYSQL_PWD          # mysql tools read the password from here
+                  valueFrom:
+                    secretKeyRef: {name: mysql-secret, key: MYSQL_PASSWORD}
+                - name: MYSQL_DATABASE
+                  valueFrom:
+                    secretKeyRef: {name: mysql-secret, key: MYSQL_DATABASE}
+              command:
+                - bash
+                - -c
+                - |
+                  set -euo pipefail
+                  file="/dump/${MYSQL_DATABASE}-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
+                  mysqldump -h mysql-read -u "$MYSQL_USER" \
+                    --single-transaction --set-gtid-purged=OFF --no-tablespaces \
+                    --databases "$MYSQL_DATABASE" | gzip > "$file"
+                  ls -lh /dump
+              volumeMounts:
+                - name: dump
+                  mountPath: /dump
+          containers:
+            # Step 2: upload it and remove dumps older than the newest 7
+            - name: upload
+              image: amazon/aws-cli:latest
+              env:
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: {name: mysql-backup-s3, key: AWS_ACCESS_KEY_ID}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: mysql-backup-s3, key: AWS_SECRET_ACCESS_KEY}
+                - name: AWS_DEFAULT_REGION
+                  value: us-east-1
+              command:
+                - bash
+                - -c
+                - |
+                  set -euo pipefail
+                  S3="aws --endpoint-url http://s3.backup.svc:8333 s3"
+                  $S3 cp /dump/ s3://mysql-backups/ --recursive
+                  old=$($S3 ls s3://mysql-backups/ | awk '{print $4}' | sort | head -n -7)
+                  for f in $old; do $S3 rm "s3://mysql-backups/$f"; done
+                  echo "Backups in the bucket now:"
+                  $S3 ls s3://mysql-backups/
+              volumeMounts:
+                - name: dump
+                  mountPath: /dump

@@ -1,0 +1,33 @@
+# Creates the two buckets once the S3 storage is up (official AWS CLI image)
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: s3-buckets
+  namespace: backup
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: aws
+          image: amazon/aws-cli:latest
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: s3-credentials, key: AWS_ACCESS_KEY_ID}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: s3-credentials, key: AWS_SECRET_ACCESS_KEY}
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+          command:
+            - sh
+            - -c
+            - |
+              S3="aws --endpoint-url http://s3:8333 s3"
+              until $S3 ls >/dev/null 2>&1; do echo "Waiting for S3 storage..."; sleep 3; done
+              for b in velero mysql-backups; do
+                $S3 mb "s3://$b" 2>/dev/null || echo "bucket $b already exists"
+              done
+              $S3 ls

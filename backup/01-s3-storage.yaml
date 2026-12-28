@@ -1,0 +1,90 @@
+# SeaweedFS: open-source, S3-compatible object storage inside the cluster.
+# Velero and the MySQL dump job store their backups here.
+# (First choice was MinIO, but its images are no longer published on Docker Hub.)
+# In production this would be a real S3 bucket outside the cluster.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: s3-data
+  namespace: backup
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  namespace: backup
+  labels:
+    app: s3
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # only one pod may use the disk at a time
+  selector:
+    matchLabels:
+      app: s3
+  template:
+    metadata:
+      labels:
+        app: s3
+    spec:
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:latest
+          args:
+            - server
+            - -dir=/data
+            - -ip.bind=0.0.0.0
+            - -master.volumeSizeLimitMB=256
+            - -s3
+            - -s3.port=8333
+            - -s3.config=/etc/seaweedfs/s3.json
+          ports:
+            - name: s3
+              containerPort: 8333
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: s3-config
+              mountPath: /etc/seaweedfs
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: s3
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: s3-data
+        - name: s3-config
+          secret:
+            secretName: s3-credentials
+            items:
+              - key: s3.json
+                path: s3.json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  namespace: backup
+  labels:
+    app: s3
+spec:
+  selector:
+    app: s3
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3
