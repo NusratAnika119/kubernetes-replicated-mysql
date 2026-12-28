@@ -31,6 +31,12 @@ make up      # about 7.5 minutes from nothing to a fully working, tested stack
 10. [Repository layout](#repository-layout)
 
 ---
+## Demo
+
+
+https://github.com/user-attachments/assets/66b215c4-4f8b-4db9-ac09-ce8f55e7f4ea
+
+
 
 ## Architecture
 
