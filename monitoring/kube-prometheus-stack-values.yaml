@@ -1,0 +1,30 @@
+# Values for the kube-prometheus-stack Helm chart on a local kind cluster
+
+alertmanager:
+  enabled: false            # no alert routing needed for this lab
+
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    # Pick up every PodMonitor/ServiceMonitor, not only the ones made by this chart
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+
+grafana:
+  # adminPassword is passed with --set from .env, so it is not in Git
+  defaultDashboardsTimezone: browser
+
+# kind runs these control-plane parts on 127.0.0.1 only, so Prometheus cannot
+# reach them. Turn their scraping off to avoid targets that are always down.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false

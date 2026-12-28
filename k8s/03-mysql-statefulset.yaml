@@ -97,6 +97,9 @@ spec:
             - name: MYSQL_PASSWORD
               valueFrom:
                 secretKeyRef: {name: mysql-secret, key: MYSQL_PASSWORD}
+            - name: MYSQL_EXPORTER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_EXPORTER_PASSWORD}
           command:
             - bash
             - "-c"
@@ -113,7 +116,8 @@ spec:
               if [[ $ordinal -eq 0 ]]; then
                 run_local -e "CREATE USER IF NOT EXISTS 'repl'@'%' IDENTIFIED BY '$MYSQL_REPL_PASSWORD'; GRANT REPLICATION SLAVE ON *.* TO 'repl'@'%';"
                 run_local -e "CREATE DATABASE IF NOT EXISTS \`$MYSQL_DATABASE\`; CREATE USER IF NOT EXISTS '$MYSQL_USER'@'%' IDENTIFIED BY '$MYSQL_PASSWORD'; GRANT ALL PRIVILEGES ON \`$MYSQL_DATABASE\`.* TO '$MYSQL_USER'@'%';"
-                echo "Primary ready: replication user, app database and app user exist"
+                run_local -e "CREATE USER IF NOT EXISTS 'exporter'@'%' IDENTIFIED BY '$MYSQL_EXPORTER_PASSWORD' WITH MAX_USER_CONNECTIONS 3; GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'%';"
+                echo "Primary ready: replication, app and exporter users exist"
               else
                 echo "Waiting for primary mysql-0..."
                 until mysql -h mysql-0.mysql -urepl -p"$MYSQL_REPL_PASSWORD" -e "SELECT 1" >/dev/null 2>&1; do sleep 2; done
@@ -125,6 +129,24 @@ spec:
               fi
               # Sleep in short steps so the TERM trap can run right away
               while true; do sleep 1 & wait $!; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+        - name: exporter
+          image: prom/mysqld-exporter:v0.16.0
+          args:
+            - --mysqld.address=127.0.0.1:3306
+            - --mysqld.username=exporter
+          env:
+            - name: MYSQLD_EXPORTER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-secret, key: MYSQL_EXPORTER_PASSWORD}
+          ports:
+            - name: metrics
+              containerPort: 9104
           resources:
             requests:
               cpu: 10m

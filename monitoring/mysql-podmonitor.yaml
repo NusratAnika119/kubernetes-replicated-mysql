@@ -1,0 +1,15 @@
+# Tells Prometheus to scrape the mysqld-exporter sidecar in every MySQL pod
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: mysql
+  namespace: taskapp
+  labels:
+    app: mysql
+spec:
+  selector:
+    matchLabels:
+      app: mysql
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s
