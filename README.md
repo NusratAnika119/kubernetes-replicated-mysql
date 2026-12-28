@@ -56,10 +56,10 @@ flowchart TB
         bak[("backup<br/>SeaweedFS S3 + Velero")]
     end
 
-    ns_app -- metrics from exporter sidecars --> mon
-    ns_app -- pod logs --> log
-    cron -- .sql.gz --> bak
-    ns_app -- "Velero: namespace objects" --> bak
+    ns_app -- metrics --> mon
+    ns_app -- logs --> log
+    cron -- dumps --> bak
+    ns_app -- "Velero backup" --> bak
 ```
 
 **Cluster:** [kind](https://kind.sigs.k8s.io/) with 1 control plane and 3 workers (Kubernetes v1.37). Each MySQL pod runs on its own worker because of `podAntiAffinity`.
